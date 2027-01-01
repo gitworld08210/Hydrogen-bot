@@ -21,3 +21,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "HydrogenBot"
 include(":app")
+include(":agent")
