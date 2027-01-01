@@ -3,25 +3,33 @@
 An Android agent in the style of OpenAI Skydive and [Freefall](https://github.com/walidboulanouar/freefall):
 you say or type a task, and it does it on your phone.
 
-Each step it takes a screenshot and reads the screen, asks an AI model for **one** action
-(tap, type, scroll, open an app…), does it, and looks again.
+While it works it sits in a small **dynamic island** at the top of the screen. The rest of the time it is a small
+**floating face**: tap it and speak, hold it to type, drag it anywhere.
+
+- Simple commands ("open YouTube", "YouTube kholo", "peeche jao") run at once, without the AI.
+- Direct tools for YouTube and Google search, WhatsApp messages, calls, alarms, timers and directions.
+- Everything else: each step it takes a screenshot and reads the screen, asks an AI model for **one** action
+  (tap, type, scroll…), does it, and looks again.
 
 This is a separate app from Hydrogen Bot. Both can be installed together.
 
 ## Install (Android 11 or newer)
 
-1. On your phone, download [`release/HydrogenAgent-v0.1.1.apk`](../release/HydrogenAgent-v0.1.1.apk) and open it.
+1. On your phone, download [`release/HydrogenAgent-v0.2.0.apk`](../release/HydrogenAgent-v0.2.0.apk) and open it.
 2. Open **Hydrogen Agent** → **Open Accessibility settings** → turn Hydrogen Agent on.
    If the switch is greyed out (Android 13+): open **App info**, tap **⋮**, choose **Allow restricted settings**, and try again.
 3. Choose a model and paste your API key:
    - **Google Gemini** (`gemini-helium`). Use a paid key; Google may use free-tier data to improve its products.
    - **OpenRouter** (GPT, Claude and others).
    - **My own server** (Ollama, LM Studio, any OpenAI-compatible server on your network).
-4. Type a task and tap **Start**, or tap **🎤 Speak**. Allow sharing the screen the first time.
+4. Tap **Allow microphone and contacts** to talk to the floating face and message or call people by name.
+5. Type a task and tap **Start**, or tap the floating face and speak. Allow sharing the screen the first time.
+
+After an update, if the floating face doesn't appear, turn the Accessibility switch off and on again.
 
 Tip: turn on the accessibility shortcut button for Hydrogen Agent to speak a task from inside any app.
 
-**Stop any time:** the **Stop** button on screen, or press **Volume Down** twice.
+**Stop any time:** the red button on the island, or press **Volume Down** twice.
 
 ## Safety
 
@@ -40,7 +48,8 @@ or none, can slip through, so watch it the first times you use it.
 
 ## What goes to the model
 
-While a task runs: screenshots, the text on screen, your task and your answers. This can include
+While a task runs: screenshots, the text on screen, your task, your answers and, when you ask to message or call
+someone, the names of matching contacts (never their numbers). This can include
 messages, photos and notifications. Nothing is sent when no task is running. Voice input goes through
 your phone's speech service.
 

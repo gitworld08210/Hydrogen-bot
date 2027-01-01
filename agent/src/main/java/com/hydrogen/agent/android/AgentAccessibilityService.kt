@@ -3,62 +3,104 @@ package com.hydrogen.agent.android
 import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ResolveInfo
 import android.graphics.Path
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.Log
+import android.speech.SpeechRecognizer
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.hydrogen.agent.BuildConfig
 import com.hydrogen.agent.app.AgentController
+import com.hydrogen.agent.app.Settings
 import com.hydrogen.agent.core.Action
 import com.hydrogen.agent.core.AppMatcher
 import com.hydrogen.agent.core.Device
 import com.hydrogen.agent.core.Direction
 import com.hydrogen.agent.core.Key
+import com.hydrogen.agent.core.Outcome
 import com.hydrogen.agent.core.Prompter
 import com.hydrogen.agent.core.Screen
 import com.hydrogen.agent.core.Target
 import com.hydrogen.agent.ui.VoiceActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
-/** Android's side of the agent: reads the screen, touches it, and asks the user things. */
-class AgentAccessibilityService : AccessibilityService(), Device, Prompter {
+/** Android's side of the agent: reads the screen, touches it, and talks to the user through the island. */
+class AgentAccessibilityService : AccessibilityService(), Device, Prompter, Island.Events {
     private lateinit var reader: ScreenReader
-    private lateinit var overlay: Overlay
+    private lateinit var speech: Speech
+    private lateinit var direct: DirectActions
+    lateinit var island: Island
+        private set
     private var snapshot: Snapshot? = null
     private var expectedPackage: String? = null
+    private var appNotShown = false
+    private val scope = MainScope()
 
     @Volatile
     private var lastChange = 0L
+
+    /** The app that last opened a window. */
+    @Volatile
+    private var lastWindowPackage: String? = null
     private var lastVolumeDown = 0L
 
     private val buttonCallback = object : AccessibilityButtonController.AccessibilityButtonCallback() {
-        override fun onClicked(controller: AccessibilityButtonController) {
+        override fun onClicked(controller: AccessibilityButtonController) = onBubbleTap()
+    }
+
+    /** Nothing floats, and nothing listens, on the lock screen. */
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
             if (AgentController.state.value.running) return
-            startActivity(Intent(this@AgentAccessibilityService, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                speech.stop()
+                island.close()
+                island.hideBubble()
+            } else {
+                island.showBubble()
+            }
         }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         reader = ScreenReader(this)
-        overlay = Overlay(this) { AgentController.stop() }
+        speech = Speech(this)
+        direct = DirectActions(this)
+        island = Island(this, Settings(this), this)
         accessibilityButtonController.registerAccessibilityButtonCallback(buttonCallback)
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_USER_PRESENT) }
+        registerReceiver(screenReceiver, filter)
         instance = this
+        if (!locked()) island.showBubble()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         AgentController.stop()
+        scope.cancel()
+        speech.stop()
         accessibilityButtonController.unregisterAccessibilityButtonCallback(buttonCallback)
-        overlay.remove()
+        unregisterReceiver(screenReceiver)
+        island.close()
+        island.hideBubble()
         instance = null
         return super.onUnbind(intent)
     }
@@ -66,6 +108,12 @@ class AgentAccessibilityService : AccessibilityService(), Device, Prompter {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Used to tell when the screen has settled after an action.
         if (event?.packageName != packageName) lastChange = SystemClock.uptimeMillis()
+        val from = event?.packageName?.toString()
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && from != packageName &&
+            from != "com.android.systemui"
+        ) {
+            lastWindowPackage = from
+        }
     }
 
     override fun onInterrupt() {}
@@ -81,71 +129,142 @@ class AgentAccessibilityService : AccessibilityService(), Device, Prompter {
         return double
     }
 
-    suspend fun showStatus(text: String) = withContext(Dispatchers.Main) { overlay.showStatus(text) }
+    // The floating face and island.
 
-    /** Main thread only. */
-    fun showStatusNow(text: String) = overlay.showStatus(text)
+    override fun onStop() = AgentController.stop()
 
-    suspend fun removeOverlay() = withContext(Dispatchers.Main) { overlay.remove() }
+    override fun onBubbleTap() {
+        if (AgentController.state.value.running || locked()) return
+        if (speech.available()) listen() else openVoiceActivity()
+    }
 
-    override suspend fun confirm(question: String): Boolean = withContext(Dispatchers.Main) { overlay.confirm(question) }
+    override fun onBubbleHold() {
+        if (AgentController.state.value.running || locked()) return
+        scope.launch {
+            val task = island.ask("What should I do?") ?: return@launch
+            startTask(task)
+        }
+    }
 
-    override suspend fun ask(question: String): String? = withContext(Dispatchers.Main) { overlay.ask(question) }
+    fun listen() {
+        island.listening(onCancel = {
+            speech.stop()
+            island.close()
+        })
+        speech.start(
+            onLevel = island::level,
+            onPartial = island::heard,
+            onResult = { task ->
+                island.close()
+                startTask(task)
+            },
+            onError = { error ->
+                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                    island.close()
+                    openVoiceActivity()
+                } else {
+                    island.result(false, "I didn't catch that. Tap me and try again.")
+                }
+            },
+        )
+    }
+
+    private fun startTask(task: String) {
+        AgentController.start(this, task, goHome = false)?.let { island.result(false, it) }
+    }
+
+    private fun openVoiceActivity() {
+        startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun locked() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+    // Asking the user.
+
+    override suspend fun confirm(question: String): Boolean = withContext(Dispatchers.Main) { island.confirm(question) }
+
+    override suspend fun ask(question: String): String? = withContext(Dispatchers.Main) { island.ask(question) }
 
     override suspend fun handOver(instructions: String): Boolean =
-        withContext(Dispatchers.Main) { overlay.handOver(instructions) }
+        withContext(Dispatchers.Main) { island.handOver(instructions) }
+
+    // Seeing and touching.
 
     override suspend fun observe(): Screen {
-        val fresh = reader.read(beforeShot = { hideOverlay() }, afterShot = { showOverlay() })
+        val fresh = reader.read(beforeShot = { clearForCapture() }, afterShot = {})
         snapshot = fresh
         return fresh.screen
+    }
+
+    private suspend fun clearForCapture() = withContext(Dispatchers.Main) {
+        island.beforeCapture()
+        delay(60)
     }
 
     override suspend fun perform(action: Action, screen: Screen): String {
         val nodes = snapshot?.takeIf { it.screen === screen }?.nodes.orEmpty()
         expectedPackage = null
-        hideOverlay()
-        try {
-            val started = SystemClock.uptimeMillis()
-            var note = execute(action, screen, nodes)
-            if (action is Action.OpenApp || action is Action.OpenUrl) {
-                val appeared = awaitNewApp(screen.packageName)
-                if (!appeared && expectedPackage != null) {
-                    note = "Tried to open it, but it didn't come to the front. Some phones need a permission for " +
-                        "Hydrogen Agent to open apps from the background (App info). Check the screen."
-                }
-            }
-            settle(started)
-            return note
-        } finally {
-            showOverlay()
+        lastWindowPackage = null
+        val started = SystemClock.uptimeMillis()
+        var note = execute(action, screen, nodes)
+        val opensApp = when (action) {
+            is Action.OpenApp, is Action.OpenUrl -> true
+            is Action.YouTubeSearch, is Action.WebSearch, is Action.WhatsAppMessage,
+            is Action.Dial, is Action.Navigate -> direct.opened
+            else -> false
         }
+        appNotShown = opensApp && !awaitNewApp(screen.packageName) && expectedPackage != null
+        if (appNotShown) {
+            note = "Tried to open it, but it didn't come to the front. Some phones need a permission for " +
+                "Hydrogen Agent to open apps from the background (App info). Check the screen."
+        }
+        settle(started)
+        return note
     }
 
-    private suspend fun hideOverlay() = withContext(Dispatchers.Main) {
-        overlay.setVisible(false)
-        delay(80)
+    /** For instant commands, which don't look at the screen first. */
+    suspend fun performInstant(action: Action): Outcome {
+        withContext(Dispatchers.Main) { island.hideBubble() }
+        val metrics = resources.displayMetrics
+        val current = rootInActiveWindow?.packageName?.toString().orEmpty()
+        val screen = Screen(current, current, metrics.widthPixels, metrics.heightPixels, emptyList())
+        val note = perform(action, screen)
+        val done = if (action is Action.OpenApp) !appNotShown else note == "Done." || note == "Scrolled."
+        return Outcome(done, note)
     }
 
-    private suspend fun showOverlay() = withContext(Dispatchers.Main) { overlay.setVisible(true) }
+    /** Whether an instant command can run without the model. */
+    fun canRunInstantly(action: Action): Boolean = action !is Action.OpenApp || findApp(action.name, strict = true) != null
 
-    /** Apps take a while to appear after launching: wait until the foreground app changes (at most 8 seconds). */
+    /** Apps take a while to appear after launching: wait until the foreground app changes (at most 10 seconds). */
     private suspend fun awaitNewApp(before: String): Boolean {
         val wanted = expectedPackage
         val start = SystemClock.uptimeMillis()
-        while (SystemClock.uptimeMillis() - start < 8000) {
-            val current = rootInActiveWindow?.packageName?.toString()
-            if (current != null && (current == wanted || (wanted == null && current != before))) return true
-            delay(200)
+        var shown = false
+        while (!shown && SystemClock.uptimeMillis() - start < 10_000) {
+            val active = rootInActiveWindow?.packageName?.toString()
+            val opened = lastWindowPackage
+            shown = if (wanted != null) {
+                active == wanted || opened == wanted
+            } else {
+                (active != null && active != before) || (opened != null && opened != before)
+            }
+            if (!shown) delay(150)
         }
-        return false
+        if (BuildConfig.DEBUG) {
+            Log.i("HydrogenAgent", "app $wanted shown=$shown after ${SystemClock.uptimeMillis() - start}ms")
+        }
+        return shown
     }
 
-    /** Waits for the screen to react to an action (up to 2 s), then to stop changing (6 s at most). */
+    /**
+     * Waits for the screen to react to an action, then for a short quiet moment. Capped at 2.5 s, because
+     * video feeds and animations never go completely quiet.
+     */
     private suspend fun settle(started: Long) {
-        while (lastChange < started && SystemClock.uptimeMillis() - started < 2000) delay(50)
-        delay(300)
-        while (SystemClock.uptimeMillis() - lastChange < 700 && SystemClock.uptimeMillis() - started < 6000) delay(100)
+        while (lastChange < started && SystemClock.uptimeMillis() - started < 1200) delay(50)
+        delay(200)
+        while (SystemClock.uptimeMillis() - lastChange < 400 && SystemClock.uptimeMillis() - started < 2500) delay(80)
     }
 
     private suspend fun execute(action: Action, screen: Screen, nodes: Map<Int, AccessibilityNodeInfo>): String {
@@ -158,7 +277,7 @@ class AgentAccessibilityService : AccessibilityService(), Device, Prompter {
             is Action.Press -> press(action.key)
             is Action.OpenApp -> openApp(action.name)
             is Action.OpenUrl -> openUrl(action.url)
-            else -> "Nothing to do."
+            else -> direct.run(action)
         }
     }
 
@@ -253,11 +372,20 @@ class AgentAccessibilityService : AccessibilityService(), Device, Prompter {
         return if (ok) "Done." else "That key didn't work here."
     }
 
-    private fun openApp(name: String): String {
+    private fun findApp(name: String, strict: Boolean = false): ResolveInfo? {
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = packageManager.queryIntentActivities(launcher, 0)
-        val match = AppMatcher.find(name, apps, { it.loadLabel(packageManager).toString() }, { it.activityInfo.packageName })
-            ?: return "No app called \"$name\" is installed."
+        return AppMatcher.find(
+            name,
+            apps,
+            { it.loadLabel(packageManager).toString() },
+            { it.activityInfo.packageName },
+            strict,
+        )
+    }
+
+    private fun openApp(name: String): String {
+        val match = findApp(name) ?: return "No app called \"$name\" is installed."
         val intent = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
             ?: return "That app can't be opened."
         expectedPackage = match.activityInfo.packageName

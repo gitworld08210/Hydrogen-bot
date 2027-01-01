@@ -6,10 +6,11 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.util.Log
-import android.widget.Toast
 import com.hydrogen.agent.BuildConfig
 import com.hydrogen.agent.android.AgentAccessibilityService
+import com.hydrogen.agent.core.Action
 import com.hydrogen.agent.core.Agent
+import com.hydrogen.agent.core.InstantCommands
 import com.hydrogen.agent.core.Outcome
 import com.hydrogen.agent.core.SafetyGate
 import com.hydrogen.agent.llm.ChatClient
@@ -47,26 +48,35 @@ object AgentController {
         if (job?.isActive == true) return "Already working on a task."
         if (task.isBlank()) return "Say or type a task."
         val service = AgentAccessibilityService.instance ?: return "Turn on phone control for Hydrogen Agent first."
-        val settings = Settings(context)
+        val appContext = context.applicationContext
+        val settings = Settings(appContext)
+        // "Open YouTube" and the like need no model, so no key either.
+        InstantCommands.parse(task)?.takeIf(service::canRunInstantly)?.let {
+            runInstantly(service, appContext, settings, task, it)
+            return null
+        }
         settings.problem()?.let { return it }
         if (!settings.hasConsent()) return "Open Hydrogen Agent and allow sharing the screen first."
 
         val provider = settings.provider
         val model = ChatClient(settings.baseUrl(provider), settings.apiKey(provider), settings.model(provider), provider.extras())
-        val agent = Agent(service, model, service, SafetyGate(context.packageName), log = { line ->
-            add(line)
-            // Posted, not launched, so it can't run after the overlay is removed at the end.
-            main.post { service.showStatusNow(line) }
-        })
-        val appContext = context.applicationContext
+        val agent = Agent(
+            service,
+            model,
+            service,
+            SafetyGate(context.packageName),
+            log = ::add,
+            // Posted, not launched, so it can't run after the island closes at the end.
+            progress = { text -> main.post { service.island.update(text) } },
+        )
 
         mutableState.value = State(running = true, log = listOf("Task: $task"))
         job = scope.launch {
             var outcome: Outcome? = null
             try {
-                service.showStatus("Thinking…")
+                withContext(Dispatchers.Main) { service.island.working("Thinking…") }
                 if (goHome) service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-                delay(800)
+                delay(if (goHome) 600 else 100)
                 outcome = withTimeout(TASK_TIMEOUT) { agent.run(task) }
             } catch (e: TimeoutCancellationException) {
                 outcome = Outcome(false, "Stopped: the task took more than 10 minutes.")
@@ -76,15 +86,41 @@ object AgentController {
             } catch (e: Exception) {
                 outcome = Outcome(false, e.message ?: "Something went wrong.")
             } finally {
-                withContext(NonCancellable) { service.removeOverlay() }
-                outcome?.let {
-                    add((if (it.success) "✓ " else "✗ ") + it.summary)
-                    announce(appContext, it.summary, settings.speakReplies)
-                }
-                mutableState.update { it.copy(running = false) }
+                finish(service, appContext, outcome, settings.speakReplies)
             }
         }
         return null
+    }
+
+    private fun runInstantly(
+        service: AgentAccessibilityService,
+        context: Context,
+        settings: Settings,
+        task: String,
+        action: Action,
+    ) {
+        mutableState.value = State(running = true, log = listOf("Task: $task"))
+        job = scope.launch {
+            var outcome: Outcome? = null
+            try {
+                outcome = service.performInstant(action)
+            } finally {
+                finish(service, context, outcome, settings.speakReplies)
+            }
+        }
+    }
+
+    private suspend fun finish(service: AgentAccessibilityService, context: Context, outcome: Outcome?, speak: Boolean) {
+        withContext(NonCancellable + Dispatchers.Main) {
+            if (outcome == null) {
+                service.island.close()
+            } else {
+                add((if (outcome.success) "✓ " else "✗ ") + outcome.summary)
+                service.island.result(outcome.success, outcome.summary)
+                if (speak) say(context, outcome.summary)
+            }
+            mutableState.update { it.copy(running = false) }
+        }
     }
 
     fun stop() {
@@ -96,25 +132,22 @@ object AgentController {
         mutableState.update { it.copy(log = (it.log + line).takeLast(200)) }
     }
 
-    private fun announce(context: Context, text: String, speak: Boolean) {
-        main.post {
-            Toast.makeText(context, text, Toast.LENGTH_LONG).show()
-            if (!speak) return@post
-            val language = if (text.any { it in '\u0900'..'\u097F' }) Locale("hi", "IN") else Locale.getDefault()
-            fun say(engine: TextToSpeech) {
-                engine.language = language
-                engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "result")
+    /** Main thread only. */
+    private fun say(context: Context, text: String) {
+        val language = if (text.any { it in '\u0900'..'\u097F' }) Locale("hi", "IN") else Locale.getDefault()
+        fun speak(engine: TextToSpeech) {
+            engine.language = language
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "result")
+        }
+        val current = speaker
+        if (current != null) {
+            speak(current)
+        } else {
+            var created: TextToSpeech? = null
+            created = TextToSpeech(context) { status ->
+                if (status == TextToSpeech.SUCCESS) created?.let(::speak)
             }
-            val current = speaker
-            if (current != null) {
-                say(current)
-            } else {
-                var created: TextToSpeech? = null
-                created = TextToSpeech(context) { status ->
-                    if (status == TextToSpeech.SUCCESS) created?.let(::say)
-                }
-                speaker = created
-            }
+            speaker = created
         }
     }
 

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Hydrogen Agent</string>
-    <string name="service_description">Lets Hydrogen Agent read the screen and tap, type and scroll for you while a task you started is running. Screenshots go to the AI model you choose. Press Volume Down twice to stop it.</string>
+    <string name="service_description">Lets Hydrogen Agent read the screen and tap, type and scroll for you while a task you started is running. Screenshots go to the AI model you choose. A small floating face lets you give it tasks. Press Volume Down twice to stop it.</string>
 </resources>

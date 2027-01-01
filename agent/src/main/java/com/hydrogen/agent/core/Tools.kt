@@ -19,6 +19,13 @@ sealed interface Action {
     data class Press(val key: Key) : Action
     data class OpenApp(val name: String) : Action
     data class OpenUrl(val url: String) : Action
+    data class YouTubeSearch(val query: String) : Action
+    data class WebSearch(val query: String) : Action
+    data class WhatsAppMessage(val contact: String, val text: String) : Action
+    data class Dial(val who: String) : Action
+    data class SetAlarm(val hour: Int, val minute: Int, val label: String) : Action
+    data class SetTimer(val seconds: Int) : Action
+    data class Navigate(val destination: String) : Action
     data class Wait(val seconds: Int) : Action
     data class AskUser(val question: String) : Action
     data class HandOver(val instructions: String) : Action
@@ -35,7 +42,7 @@ object Tools {
     private const val MAX_TEXT = 2000
 
     val schema: JSONArray by lazy {
-        val reason = "reason" to string("Why, in a few words")
+        val reason = "reason" to string("Short status for the user in their language, e.g. 'YouTube par search kar raha hoon'")
         val irreversible = "irreversible" to boolean("True if this sends, pays, buys, orders, deletes, posts or calls")
         val element = "element" to integer("Element number from the list")
         val x = "x" to integer("0-1000 across the screenshot, only if no element fits")
@@ -75,6 +82,27 @@ object Tools {
             )
             .put(tool("open_app", "Open an installed app by name.", listOf("name" to string("App name"), reason), listOf("name", "reason")))
             .put(tool("open_url", "Open an https, geo, mailto or tel link.", listOf("url" to string("Link"), reason), listOf("url", "reason")))
+            .put(tool("youtube_search", "Open YouTube search results directly.", listOf("query" to string("Search words"), reason), listOf("query", "reason")))
+            .put(tool("web_search", "Open Google results directly.", listOf("query" to string("Search words"), reason), listOf("query", "reason")))
+            .put(
+                tool(
+                    "whatsapp_message",
+                    "Open a WhatsApp chat with the message already typed (you then tap Send).",
+                    listOf("contact" to string("Contact name or phone number"), "text" to string("Message"), reason),
+                    listOf("contact", "text", "reason"),
+                ),
+            )
+            .put(tool("dial", "Show a contact or number in the dialer (you then tap call).", listOf("who" to string("Contact name or number"), reason), listOf("who", "reason")))
+            .put(
+                tool(
+                    "set_alarm",
+                    "Set an alarm in the clock app.",
+                    listOf("hour" to integer("0-23"), "minute" to integer("0-59"), "label" to string("Label"), reason),
+                    listOf("hour", "minute", "reason"),
+                ),
+            )
+            .put(tool("set_timer", "Start a countdown timer.", listOf("seconds" to integer("Length in seconds"), reason), listOf("seconds", "reason")))
+            .put(tool("navigate", "Start Google Maps directions.", listOf("destination" to string("Place"), reason), listOf("destination", "reason")))
             .put(tool("wait", "Wait for loading.", listOf("seconds" to integer("1-10"), reason), listOf("seconds")))
             .put(tool("ask_user", "Ask the user a question you need answered.", listOf("question" to string("Question")), listOf("question")))
             .put(
@@ -114,6 +142,13 @@ object Tools {
             "press_key" -> Action.Press(choose(args, "key", Key.entries))
             "open_app" -> Action.OpenApp(required(args, "name"))
             "open_url" -> Action.OpenUrl(required(args, "url"))
+            "youtube_search" -> Action.YouTubeSearch(required(args, "query"))
+            "web_search" -> Action.WebSearch(required(args, "query"))
+            "whatsapp_message" -> Action.WhatsAppMessage(required(args, "contact"), required(args, "text").take(MAX_TEXT))
+            "dial" -> Action.Dial(required(args, "who"))
+            "set_alarm" -> Action.SetAlarm(inRange(args, "hour", 0..23), inRange(args, "minute", 0..59), args.optString("label"))
+            "set_timer" -> Action.SetTimer(inRange(args, "seconds", 1..86_400))
+            "navigate" -> Action.Navigate(required(args, "destination"))
             "wait" -> Action.Wait((number(args, "seconds") ?: 2).coerceIn(1, 10))
             "ask_user" -> Action.AskUser(required(args, "question"))
             "hand_over" -> Action.HandOver(required(args, "instructions"))
@@ -126,6 +161,12 @@ object Tools {
     private fun required(args: JSONObject, key: String): String {
         val value = if (args.isNull(key)) "" else args.optString(key).trim()
         if (value.isEmpty()) throw BadCall("$key is required")
+        return value
+    }
+
+    private fun inRange(args: JSONObject, key: String, range: IntRange): Int {
+        val value = number(args, key) ?: throw BadCall("$key is required")
+        if (value !in range) throw BadCall("$key must be ${range.first} to ${range.last}")
         return value
     }
 

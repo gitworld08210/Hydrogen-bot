@@ -1,6 +1,8 @@
 package com.hydrogen.agent.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -121,6 +123,7 @@ private fun ComponentActivity.Home(settings: Settings) {
         }
 
         if (!serviceOn) SetupCard()
+        PermissionCard()
 
         if (showModel) {
             ModelCard(settings) { showModel = false }
@@ -157,6 +160,7 @@ private fun ComponentActivity.Home(settings: Settings) {
             ) { Text("🎤 Speak") }
         }
         Text("Stop any time: the Stop button on screen, or press Volume Down twice.", style = MaterialTheme.typography.bodySmall)
+        BubbleSwitch(settings)
 
         if (state.log.isNotEmpty()) {
             Card(Modifier.fillMaxWidth()) {
@@ -175,7 +179,8 @@ private fun ComponentActivity.Home(settings: Settings) {
                 Text(
                     "While a task runs, screenshots and screen text go to ${settings.recipient()}. " +
                         "That can include messages, photos and notifications. " +
-                        "Payment, bank and password apps it recognises are never sent, and password fields are blacked out.",
+                        "Payment, bank and password apps it recognises are never sent, and password fields are blacked out. " +
+                        "If you ask to message or call someone, matching contact names can be sent too.",
                 )
             },
             confirmButton = {
@@ -187,6 +192,38 @@ private fun ComponentActivity.Home(settings: Settings) {
             },
             dismissButton = { TextButton(onClick = { askConsent = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun ComponentActivity.PermissionCard() {
+    val wanted = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS)
+    fun missing() = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+    var needed by remember { mutableStateOf(missing()) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        needed = missing()
+    }
+    if (needed.isEmpty()) return
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Talk to the floating face, and message or call by name.")
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = { launcher.launch(needed.toTypedArray()) }) { Text("Allow microphone and contacts") }
+        }
+    }
+}
+
+@Composable
+private fun BubbleSwitch(settings: Settings) {
+    var on by remember { mutableStateOf(settings.showBubble) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Switch(checked = on, onCheckedChange = {
+            on = it
+            settings.showBubble = it
+            AgentAccessibilityService.instance?.island?.let { island -> if (it) island.showBubble() else island.hideBubble() }
+        })
+        Spacer(Modifier.width(8.dp))
+        Text("Floating face (tap to speak, hold to type)")
     }
 }
 

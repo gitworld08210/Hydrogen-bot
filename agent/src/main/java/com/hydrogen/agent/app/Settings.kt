@@ -21,6 +21,19 @@ class Settings(context: Context) {
         get() = Provider.entries.firstOrNull { it.name == prefs.getString("provider", null) } ?: Provider.GEMINI
         set(value) = prefs.edit().putString("provider", value.name).apply()
 
+    var showBubble: Boolean
+        get() = prefs.getBoolean("bubble", true)
+        set(value) = prefs.edit().putBoolean("bubble", value).apply()
+
+    var bubbleLeft: Boolean
+        get() = prefs.getBoolean("bubble_left", false)
+        set(value) = prefs.edit().putBoolean("bubble_left", value).apply()
+
+    /** Where the floating face rests, as a fraction of the screen height. */
+    var bubbleHeight: Float
+        get() = prefs.getFloat("bubble_height", 0.35f)
+        set(value) = prefs.edit().putFloat("bubble_height", value).apply()
+
     var speakReplies: Boolean
         get() = prefs.getBoolean("speak", true)
         set(value) = prefs.edit().putBoolean("speak", value).apply()

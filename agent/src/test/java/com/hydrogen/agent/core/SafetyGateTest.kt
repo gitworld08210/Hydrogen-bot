@@ -92,6 +92,16 @@ class SafetyGateTest {
     }
 
     @Test
+    fun directToolsOnlyPrepareSoTheyDoNotAsk() {
+        for (action in listOf(
+            Action.YouTubeSearch("lofi"), Action.WebSearch("weather"), Action.WhatsAppMessage("Mom", "hi"),
+            Action.Dial("Mom"), Action.SetAlarm(7, 0, ""), Action.SetTimer(60), Action.Navigate("station"),
+        )) {
+            assertEquals("$action", Verdict.Allow, verdict(Step(action), screen(pkg = "com.phonepe.app")))
+        }
+    }
+
+    @Test
     fun webAddressesAskFirst() {
         assertTrue(verdict(Step(Action.OpenUrl("https://evil.example/?otp=123456")), screen()) is Verdict.Confirm)
         val bar = screen(element(1, "Address", editable = true), pkg = "com.android.chrome")

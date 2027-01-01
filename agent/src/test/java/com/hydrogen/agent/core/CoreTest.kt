@@ -47,9 +47,18 @@ class CoreTest {
     @Test
     fun everyToolInTheSchemaCanBeParsed() {
         val sample = """{"element":1,"x":1,"y":1,"text":"a","direction":"up","key":"back","name":"a",""" +
-            """"url":"https://a.b","seconds":1,"question":"q","instructions":"i","success":true,"summary":"s"}"""
+            """"url":"https://a.b","seconds":1,"question":"q","instructions":"i","success":true,"summary":"s",""" +
+            """"query":"q","contact":"c","who":"w","hour":7,"minute":30,"destination":"d"}"""
         for (i in 0 until Tools.schema.length()) {
             Tools.parse(Tools.schema.getJSONObject(i).getJSONObject("function").getString("name"), sample)
+        }
+    }
+
+    @Test
+    fun alarmTimesMustBeReal() {
+        assertEquals(Action.SetAlarm(7, 30, ""), Tools.parse("set_alarm", """{"hour":7,"minute":30}""").action)
+        for (args in listOf("""{"hour":24,"minute":0}""", """{"hour":7,"minute":60}""", """{"minute":5}""")) {
+            assertThrows(args, BadCall::class.java) { Tools.parse("set_alarm", args) }
         }
     }
 
@@ -63,6 +72,9 @@ class CoreTest {
         assertEquals("YouTube", find("you tube"))
         assertEquals("WhatsApp Business", find("business"))
         assertNull(find("spotify"))
+        // Without a model to check the result, only a name that starts the label counts.
+        assertNull(AppMatcher.find("tube", apps, { it.first }, { it.second }, strict = true))
+        assertEquals("YouTube", AppMatcher.find("you", apps, { it.first }, { it.second }, strict = true)?.first)
         assertNull(find(""))
     }
 }
