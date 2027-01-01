@@ -10,7 +10,7 @@ This is a separate app from Hydrogen Bot. Both can be installed together.
 
 ## Install (Android 11 or newer)
 
-1. On your phone, download [`release/HydrogenAgent-v0.1.apk`](../release/HydrogenAgent-v0.1.apk) and open it.
+1. On your phone, download [`release/HydrogenAgent-v0.1.1.apk`](../release/HydrogenAgent-v0.1.1.apk) and open it.
 2. Open **Hydrogen Agent** → **Open Accessibility settings** → turn Hydrogen Agent on.
    If the switch is greyed out (Android 13+): open **App info**, tap **⋮**, choose **Allow restricted settings**, and try again.
 3. Choose a model and paste your API key:

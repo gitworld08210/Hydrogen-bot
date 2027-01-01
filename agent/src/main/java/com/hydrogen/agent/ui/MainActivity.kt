@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,6 +49,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.hydrogen.agent.R
@@ -229,17 +232,31 @@ private fun ModelCard(settings: Settings, onSaved: () -> Unit) {
                 }
             }
             if (provider == Provider.CUSTOM) {
-                OutlinedTextField(url, { url = it }, label = { Text("Server address") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    url,
+                    { url = it },
+                    label = { Text("Server address") },
+                    keyboardOptions = asTyped(KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             OutlinedTextField(
                 value = key,
                 onValueChange = { key = it },
                 label = { Text(if (hasKey) "API key (saved, type to replace)" else "API key") },
                 visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = asTyped(KeyboardType.Password),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(model, { model = it }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                model,
+                { model = it },
+                label = { Text("Model") },
+                keyboardOptions = asTyped(KeyboardType.Ascii),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
             if (provider == Provider.GEMINI) {
                 Text(
                     "Use a paid Gemini key: Google may use free-tier data to improve its products.",
@@ -262,3 +279,7 @@ private fun ModelCard(settings: Settings, onSaved: () -> Unit) {
         }
     }
 }
+
+/** No autocorrect or capital letters: these fields must be exact. */
+private fun asTyped(type: KeyboardType) =
+    KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrect = false, keyboardType = type)

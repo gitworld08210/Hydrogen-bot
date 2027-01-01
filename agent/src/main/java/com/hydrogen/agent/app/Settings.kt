@@ -25,10 +25,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("speak", true)
         set(value) = prefs.edit().putBoolean("speak", value).apply()
 
-    fun model(provider: Provider): String = prefs.getString("model_${provider.name}", null) ?: provider.defaultModel
+    fun model(provider: Provider): String =
+        provider.modelId(prefs.getString("model_${provider.name}", null) ?: provider.defaultModel)
 
     fun setModel(provider: Provider, model: String) =
-        prefs.edit().putString("model_${provider.name}", model.trim()).apply()
+        prefs.edit().putString("model_${provider.name}", provider.modelId(model)).apply()
 
     fun baseUrl(provider: Provider): String =
         if (provider == Provider.CUSTOM) prefs.getString("custom_url", null) ?: provider.defaultBaseUrl
@@ -59,6 +60,9 @@ class Settings(context: Context) {
         val current = provider
         if (current.needsKey && apiKey(current).isBlank()) return "Add your ${current.title} API key first."
         if (model(current).isBlank()) return "Enter a model name first."
+        if (model(current).any(Char::isWhitespace)) {
+            return "Model names can't have spaces. Copy the exact id, for example openai/gpt-6.1-terra."
+        }
         return ServerAddress.problem(baseUrl(current))
     }
 

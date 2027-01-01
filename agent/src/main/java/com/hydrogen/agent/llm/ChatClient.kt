@@ -58,7 +58,10 @@ class ChatClient(
                 continue
             }
             if (code in 200..299) return parse(text)
-            if (code !in RETRYABLE || attempt >= ATTEMPTS) throw ModelError("Model error $code: ${errorText(text)}")
+            if (code !in RETRYABLE || attempt >= ATTEMPTS) {
+                val message = errorText(text)
+                throw ModelError("Model error $code: $message${hint(code, message)}")
+            }
             // Rate limits need longer to clear than a busy server.
             delay(retryDelayMillis * attempt * if (code == 429) 5 else 1)
         }
@@ -102,6 +105,14 @@ class ChatClient(
         }
         val content = if (message.isNull("content")) "" else message.optString("content")
         return ModelReply(echo, content, toolCalls)
+    }
+
+    /** What to fix for the two usual setup mistakes. */
+    private fun hint(code: Int, message: String): String = when {
+        code == 401 || message.contains("API key", ignoreCase = true) -> "\nCheck the API key under the Model button."
+        code in listOf(400, 404) && message.contains("model", ignoreCase = true) ->
+            "\nCheck the model name under the Model button."
+        else -> ""
     }
 
     private fun errorText(body: String): String {

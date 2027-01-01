@@ -80,6 +80,35 @@ class ChatClientTest {
     }
 
     @Test
+    fun geminiAcceptsTheNameAsShown() {
+        for ((typed, id) in listOf(
+            "Gemini 3.8 Flash" to "gemini-3.8-flash",
+            "Gemini 3.5 Flash-Lite" to "gemini-3.5-flash-lite",
+            " models/gemini-helium " to "gemini-helium",
+            "gemini-helium" to "gemini-helium",
+        )) {
+            assertEquals(id, Provider.GEMINI.modelId(typed))
+        }
+        assertEquals("openai/gpt-6.1-terra", Provider.OPENROUTER.modelId(" openai/gpt-6.1-terra "))
+        assertEquals("llama3.2-vision:11b", Provider.CUSTOM.modelId("llama3.2-vision:11b"))
+    }
+
+    @Test
+    fun setupMistakesSayWhatToCheck() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(400)
+                .setBody("""[{"error":{"message":"GenerateContentRequest.model: unexpected model name format"}}]"""),
+        )
+        try {
+            client().complete(JSONArray(), Tools.schema)
+            fail("expected an error")
+        } catch (e: ModelError) {
+            assertTrue(e.message!!.contains("unexpected model name format"))
+            assertTrue(e.message!!.contains("Check the model name"))
+        }
+    }
+
+    @Test
     fun plainHttpOnlyOnTheLocalNetwork() {
         for (ok in listOf("https://api.example.com/v1", "http://192.168.1.5:11434/v1", "http://10.0.2.2:8000/v1",
             "http://172.20.0.3/v1", "http://localhost:1234/v1")) {

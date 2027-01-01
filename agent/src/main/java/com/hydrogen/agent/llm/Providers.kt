@@ -15,6 +15,15 @@ enum class Provider(
     CUSTOM("My own server (Ollama, LM Studio)", "http://192.168.1.10:11434/v1", "", false),
     ;
 
+    /**
+     * The id the API wants. People type the name they see ("Gemini 3.8 Flash"), and Gemini ids are that
+     * name in lower case with dashes ("gemini-3.8-flash").
+     */
+    fun modelId(typed: String): String = when (this) {
+        GEMINI -> typed.trim().lowercase().removePrefix("models/").replace(Regex("[\\s_]+"), "-")
+        else -> typed.trim()
+    }
+
     /** Extra request fields for this provider. */
     fun extras(): JSONObject = when (this) {
         GEMINI -> JSONObject().put("reasoning_effort", "low")

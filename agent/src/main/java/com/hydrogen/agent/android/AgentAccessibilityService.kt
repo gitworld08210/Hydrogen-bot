@@ -107,8 +107,14 @@ class AgentAccessibilityService : AccessibilityService(), Device, Prompter {
         hideOverlay()
         try {
             val started = SystemClock.uptimeMillis()
-            val note = execute(action, screen, nodes)
-            if (action is Action.OpenApp || action is Action.OpenUrl) awaitNewApp(screen.packageName)
+            var note = execute(action, screen, nodes)
+            if (action is Action.OpenApp || action is Action.OpenUrl) {
+                val appeared = awaitNewApp(screen.packageName)
+                if (!appeared && expectedPackage != null) {
+                    note = "Tried to open it, but it didn't come to the front. Some phones need a permission for " +
+                        "Hydrogen Agent to open apps from the background (App info). Check the screen."
+                }
+            }
             settle(started)
             return note
         } finally {
@@ -124,14 +130,15 @@ class AgentAccessibilityService : AccessibilityService(), Device, Prompter {
     private suspend fun showOverlay() = withContext(Dispatchers.Main) { overlay.setVisible(true) }
 
     /** Apps take a while to appear after launching: wait until the foreground app changes (at most 8 seconds). */
-    private suspend fun awaitNewApp(before: String) {
+    private suspend fun awaitNewApp(before: String): Boolean {
         val wanted = expectedPackage
         val start = SystemClock.uptimeMillis()
         while (SystemClock.uptimeMillis() - start < 8000) {
             val current = rootInActiveWindow?.packageName?.toString()
-            if (current != null && (current == wanted || (wanted == null && current != before))) return
+            if (current != null && (current == wanted || (wanted == null && current != before))) return true
             delay(200)
         }
+        return false
     }
 
     /** Waits for the screen to react to an action (up to 2 s), then to stop changing (6 s at most). */
